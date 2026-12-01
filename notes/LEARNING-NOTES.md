@@ -858,3 +858,93 @@ ssh -V                   # 查看客户端版本
 | `/c/Users/名字` | Git Bash 中 C 盘路径的写法 |
 
 Git Bash 使用 POSIX 风格路径（`/c/...`），Windows 原生程序使用 `C:\...`。多数命令两者都能识别，写脚本时统一用 `/c/...` 更稳。
+
+## 7. 格式化与静态检查（ruff）
+
+### 7.1 两个功能的分工
+
+| 命令 | 作用 | 是否修改文件 |
+|---|---|---|
+| `ruff format` | 改格式：空格、缩进、引号、行宽、末尾换行 | 是（加 `--diff` 则只预览） |
+| `ruff check` | 查问题：语法错误、未使用变量、导入顺序 | 否（加 `--fix` 才改） |
+
+一句话：`format` 管「好不好看」，`check` 管「有没有毛病」。两者互补，不重叠。
+
+### 7.2 安装
+
+```bash
+uv add --dev ruff      # 装进开发依赖组
+uv run ruff --version
+```
+
+编辑器中调用还需安装 VS Code 扩展 `charliermarsh.ruff`，仅装 Python 包不够。
+
+### 7.3 三个常用命令
+
+```bash
+uv run ruff format .        # 格式化当前目录下全部 Python 文件
+uv run ruff check .         # 检查问题，只报告不修改
+uv run ruff check --fix .   # 检查并自动修复可修复的问题
+```
+
+- 统一用 `uv run` 开头，确保调用的是项目虚拟环境里的版本
+- `.` 可替换为具体文件或目录，只处理该范围
+- `ruff format --diff .` 只输出将要做的修改，不写入文件，适合提交前预览
+- `ruff format --check .` 不写入任何文件，只判断「是否都已格式化」，未格式化时退出码非 0
+- `ruff check` 发现问题时退出码非 0，可用于 CI 判断是否放行
+
+### 7.4 配置
+
+写在 `pyproject.toml`，随仓库一起提交：
+
+```toml
+[tool.ruff]
+line-length = 88
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.ruff.format]
+quote-style = "double"
+```
+
+| 规则码 | 检查内容 |
+|---|---|
+| `E4` | 导入语句位置问题（导入不在文件顶部、一行导入多个模块、通配符导入） |
+| `E7` | 语句级问题（一行多条语句、与 `None`/`True` 比较用 `==`、裸 `except`、lambda 赋值） |
+| `E9` | 运行时错误（语法错误、文件读写错误） |
+| `F` | Pyflakes：未使用的变量与导入、重复定义、未定义名字 |
+| `I` | isort：导入顺序与分组 |
+
+需要更严格时可追加 `E`（全部 pycodestyle 风格规则）、`W`（警告）、`B`（bugbear，常见逻辑陷阱）、`UP`（升级到现代语法）。
+
+### 7.5 编辑器集成
+
+`.vscode/settings.json`：
+
+```json
+"[python]": {
+  "editor.defaultFormatter": "charliermarsh.ruff",
+  "editor.formatOnSave": true,
+  "editor.codeActionsOnSave": {
+    "source.organizeImports": "explicit"
+  }
+}
+```
+
+- `formatOnSave` 为 `true` 时，保存文件自动格式化
+- 手动格式化快捷键 `Shift+Alt+F`
+- 扩展安装后需重载窗口才生效：`Ctrl+Shift+P` → `Reload Window`
+
+### 7.6 `ruff format` 具体会改什么
+
+- 运算符两侧、逗号与冒号后的空格
+- 缩进统一为 4 个空格
+- 字符串引号统一（`quote-style` 默认双引号）
+- 超过 `line-length` 的行自动折行
+- 顶层定义之间补两个空行，类内方法之间补一个
+- 文件末尾补换行
+- 较新版本还会格式化 Markdown 文件中的 Python 代码块
+
+只调整空白与标点，不改变量名、不改变逻辑。
