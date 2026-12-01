@@ -20,6 +20,8 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 88
 target-version = "py313"
+# 笔记类文档里的代码块为对齐和对照保留人工排版，不参与自动格式化
+extend-exclude = ["*.md", "**/*.md"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I"]

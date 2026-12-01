@@ -901,6 +901,8 @@ uv run ruff check --fix .   # 检查并自动修复可修复的问题
 [tool.ruff]
 line-length = 88
 target-version = "py313"
+# 文档里的代码块为对齐和对照保留人工排版，不参与自动格式化
+extend-exclude = ["*.md", "**/*.md"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I"]
@@ -948,3 +950,10 @@ quote-style = "double"
 - 较新版本还会格式化 Markdown 文件中的 Python 代码块
 
 只调整空白与标点，不改变量名、不改变逻辑。
+
+**注意**：Markdown 中的代码块若为了对照阅读而做了人工对齐（注释列对齐、并列展示多种写法），自动格式化会把这些空格压掉，反而降低可读性。文档目录应通过 `extend-exclude` 排除：
+
+```toml
+[tool.ruff]
+extend-exclude = ["*.md", "**/*.md"]
+```
