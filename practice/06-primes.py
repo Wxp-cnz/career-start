@@ -5,7 +5,7 @@ def primes(n):
     prime_list = []
     for i in range(2, n + 1):
         is_prime = True
-        for j in range(2, int(i ** 0.5) + 1):
+        for j in range(2, int(i**0.5) + 1):
             if i % j == 0:
                 is_prime = False
                 break
@@ -14,6 +14,6 @@ def primes(n):
     return prime_list
 
 
-print(primes(20))   # [2, 3, 5, 7, 11, 13, 17, 19]
-print(primes(1))    # []
-print(primes(2))    # [2]
+print(primes(20))  # [2, 3, 5, 7, 11, 13, 17, 19]
+print(primes(1))  # []
+print(primes(2))  # [2]

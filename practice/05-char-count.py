@@ -13,6 +13,7 @@ def char_count(s):
         count_dict[char] = count_dict.get(char, 0) + 1
     return count_dict
 
-print(char_count("hello"))      # {'h': 1, 'e': 1, 'l': 2, 'o': 1}
-print(char_count("aab"))        # {'a': 2, 'b': 1}
-print(char_count(""))           # {}
+
+print(char_count("hello"))  # {'h': 1, 'e': 1, 'l': 2, 'o': 1}
+print(char_count("aab"))  # {'a': 2, 'b': 1}
+print(char_count(""))  # {}

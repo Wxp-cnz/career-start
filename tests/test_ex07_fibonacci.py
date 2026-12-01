@@ -10,7 +10,7 @@ def test_len_twenty():
 
 
 def test_last_two():
-    assert ex07_fibonacci.fibonacci_list(20)[-2:] == [4181,6765]
+    assert ex07_fibonacci.fibonacci_list(20)[-2:] == [4181, 6765]
 
 
 def test_return_one():
