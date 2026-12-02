@@ -957,3 +957,205 @@ quote-style = "double"
 [tool.ruff]
 extend-exclude = ["*.md", "**/*.md"]
 ```
+
+## 8. SQL 与 MySQL
+
+### 8.1 基本概念
+
+- **数据库**不是文件，而是一个持续运行的服务进程，按「表」组织数据，支持并发读写和索引加速
+- **表**由行（记录）和列（字段）构成，每列有固定的数据类型
+- **主键**（PRIMARY KEY）唯一标识一行，不可重复、不可为 NULL
+- **外键**（FOREIGN KEY）指向另一张表的主键，用于表达表间关系
+
+SQL 语句分类：
+
+| 类别 | 关键字 | 用途 |
+|---|---|---|
+| DDL | `CREATE` `ALTER` `DROP` | 定义库、表结构 |
+| DML | `INSERT` `UPDATE` `DELETE` | 增删改数据 |
+| DQL | `SELECT` | 查询数据 |
+| DCL | `GRANT` `REVOKE` | 权限管理（应用开发中少用） |
+
+### 8.2 建库与建表
+
+```sql
+CREATE DATABASE IF NOT EXISTS 库名 CHARACTER SET utf8mb4;
+USE 库名;
+
+CREATE TABLE 表名 (
+    id    INT PRIMARY KEY AUTO_INCREMENT,
+    name  VARCHAR(20) NOT NULL,
+    price DECIMAL(10, 2),
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+```
+
+**字符集必须用 `utf8mb4`。** MySQL 中的 `utf8` 是残缺实现，最多 3 字节，存不了 emoji 和部分生僻汉字；`utf8mb4` 是完整的 4 字节 UTF-8。MySQL 8.0 起默认已是 `utf8mb4`，但显式写出更安全。
+
+常用数据类型：
+
+| 类型 | 用途 |
+|---|---|
+| `INT` / `BIGINT` | 整数 |
+| `DECIMAL(m, n)` | 精确小数，**金额必须用它**，`FLOAT`/`DOUBLE` 有精度误差 |
+| `VARCHAR(n)` | 变长字符串，n 为最大字符数 |
+| `TEXT` | 长文本 |
+| `DATE` / `DATETIME` | 日期 / 日期时间 |
+
+常用约束：`PRIMARY KEY`（主键）、`NOT NULL`（非空）、`UNIQUE`（唯一）、`DEFAULT`（默认值）、`AUTO_INCREMENT`（自增）。
+
+### 8.3 插入数据
+
+```sql
+INSERT INTO 表名 (列1, 列2, 列3) VALUES
+    (值1, 值2, 值3),
+    (值4, 值5, 值6);
+```
+
+- 列名列表可省略，此时必须按建表顺序给出全部列的值
+- 字符串和日期用单引号，数字不加引号，`NULL` 直接写 `NULL`
+- 一条 `INSERT` 插入多行比多条单行 `INSERT` 快得多
+
+### 8.4 单表查询
+
+```sql
+SELECT   要输出的列
+FROM     表名
+WHERE    筛选行的条件
+ORDER BY 排序列 [ASC|DESC]
+LIMIT    行数 [OFFSET 跳过的行数];
+```
+
+书写顺序固定为 `SELECT → FROM → WHERE → ORDER BY → LIMIT`，**执行顺序则是 `FROM → WHERE → SELECT → ORDER BY → LIMIT`**。这与「别名为什么能在 ORDER BY 用、不能在 WHERE 用」直接相关：`WHERE` 执行时 `SELECT` 里的别名还不存在。
+
+**SELECT 子句**
+
+```sql
+SELECT * FROM 表;                        -- 所有列
+SELECT 列1, 列2 FROM 表;                  -- 指定列
+SELECT 列 AS 别名 FROM 表;                -- 起别名
+SELECT 价格 * 数量 AS 金额 FROM 表;        -- 算式
+SELECT DISTINCT 列 FROM 表;               -- 去重
+```
+
+正式代码中不用 `SELECT *`：表结构变化会改变输出列数，且无法只读需要的字段。
+
+**WHERE 常用条件**
+
+| 写法 | 含义 |
+|---|---|
+| `= \> \< \>= \<=` | 比较运算 |
+| `!=` 或 `<>` | 不等于 |
+| `AND` `OR` `NOT` | 逻辑组合，**`AND` 优先级高于 `OR`** |
+| `BETWEEN a AND b` | 闭区间，两端都包含 |
+| `IN (a, b, c)` | 等于列表中任意一个 |
+| `LIKE '模式'` | 模糊匹配，`%` 任意多个字符，`_` 单个字符 |
+| `IS NULL` / `IS NOT NULL` | 判断空值 |
+
+**ORDER BY**
+
+```sql
+ORDER BY 列1              -- 升序，ASC 可省略
+ORDER BY 列1 DESC         -- 降序
+ORDER BY 列1, 列2 DESC    -- 多列，前者优先，相同才看后者
+```
+
+- 不写 `ORDER BY` 时，返回顺序由存储引擎决定，**不是插入顺序**，不能依赖
+- 因此 `LIMIT` 必须与 `ORDER BY` 配合，否则「前 N 名」每次结果可能不同
+- 可按列序号排序（`ORDER BY 2`），但列顺序一改就错，不建议
+
+**LIMIT**
+
+```sql
+LIMIT 3               -- 前 3 行
+LIMIT 3 OFFSET 3      -- 跳过 3 行后取 3 行，OFFSET 从 0 计数
+```
+
+### 8.5 NULL 的特殊行为
+
+`NULL` 表示「未知」，不是 0、不是空字符串。任何与它比较或运算的结果都是 `NULL`。实测结果：
+
+| 表达式 | 结果 | 说明 |
+|---|---|---|
+| `NULL = NULL` | `NULL` | 不是 TRUE |
+| `NULL != NULL` | `NULL` | 同样不是 TRUE |
+| `IS NULL` | TRUE | 判断空值只能用它 |
+| `1 + NULL` | `NULL` | 算术运算传染 |
+| `NULL AND 1` | `NULL` | 三值逻辑 |
+| `NULL OR 1` | TRUE | 只要有一个 TRUE 就为 TRUE |
+
+由此产生的三个后果：
+
+**一、`WHERE 列 = NULL` 永远返回空结果，且不报错。** 必须写 `IS NULL`。这是 SQL 中最隐蔽的错误类型——没有异常、没有提示，只是少了几行数据。
+
+**二、排序时 `NULL` 被视为最小值。** 升序排在**最前**，降序排在**最后**。这与「空值应该垫底」的直觉相反。
+
+**三、聚合函数忽略 `NULL`。**
+
+| 写法 | 含义 |
+|---|---|
+| `COUNT(*)` | 统计所有行，包含 NULL |
+| `COUNT(列)` | 统计该列的**非空**值个数 |
+| `COUNT(DISTINCT 列)` | 统计非空的不同值个数 |
+
+所以 `COUNT(*)` 和 `COUNT(某个可空列)` 结果可能不同，不能混用。
+
+**实践要点**：做排名、取 TOP N、算平均值之前，先确认目标列是否存在 `NULL`。需要排除时加 `WHERE 列 IS NOT NULL`。
+
+### 8.6 执行 SQL 的方式
+
+**连接参数**
+
+```bash
+mysql -u 用户名 -h 主机地址 -P 端口 -p
+```
+
+| 参数 | 含义 |
+|---|---|
+| `-u` | 用户名 |
+| `-h 127.0.0.1` | 通过 TCP 连接本机，不写时尝试本机 socket，Windows 下常失败 |
+| `-P` | 端口，默认 3306 |
+| `-p` | 提示输入密码；无密码则不写 |
+| `--default-character-set=utf8mb4` | 传输编码，不指定时按系统默认（可能为 GBK），中文会乱码 |
+| `-D 库名` | 指定默认数据库 |
+
+**三种执行方式**
+
+```bash
+# 1. 单条语句后退出
+mysql -u root -h 127.0.0.1 -D 库名 -e "SELECT * FROM 表;"
+
+# 2. 执行整个文件（推荐）
+mysql -u root -h 127.0.0.1 < 脚本.sql
+
+# 3. 进入交互式命令行，逐条输入
+mysql -u root -h 127.0.0.1 -D 库名
+```
+
+文件方式执行时，脚本开头应写 `USE 库名;`，使脚本自包含，无需额外指定 `-D`。
+
+**Windows 终端中文乱码**：先执行 `chcp.com 65001` 把控制台代码页切到 UTF-8。该命令只对当前窗口生效。
+
+### 8.7 命令与文件内容的边界
+
+| 位置 | 应写什么 |
+|---|---|
+| 终端 | 命令，如 `mysql ... -e "SQL"`、`cd`、`git add` |
+| `.sql` 文件 | 只有 SQL 语句，以 `SELECT` / `CREATE` / `INSERT` / `--` 开头 |
+
+把整条 `mysql -u root ... -e "..."` 命令写进 `.sql` 文件，MySQL 会把它当 SQL 解析并报：
+
+```
+ERROR 1064 (42000): You have an error in your SQL syntax ... near 'mysql -u root ...'
+```
+
+`-e "..."` 外层那对引号属于 shell 的参数分组语法，文件里没有 shell 参与，不需要保留。
+
+判断方法：**文件内容应当能被某个程序直接读懂**。把文件内容粘回终端能执行，说明那是命令，放错了地方。
+
+### 8.8 书写惯例
+
+- 关键字大写（`SELECT` `FROM` `WHERE`），表名列名小写，便于区分
+- 每条语句以分号结尾
+- 单行注释 `-- `（`--` 后必须有空格），多行注释 `/* ... */`
+- 长语句按子句换行，每个子句单独一行，缩进对齐
