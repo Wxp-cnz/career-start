@@ -1071,7 +1071,112 @@ LIMIT 3               -- 前 3 行
 LIMIT 3 OFFSET 3      -- 跳过 3 行后取 3 行，OFFSET 从 0 计数
 ```
 
-### 8.5 NULL 的特殊行为
+### 8.5 多表连接 JOIN
+
+数据拆成多张表存放，避免重复存储与更新不一致：用户信息存一次，订单里只记 `user_id`。查询时再拼回来。**用编号建立关系，而非复制内容，这就是「关系型」的含义。**
+
+```sql
+SELECT 列
+FROM 表A 别名a
+JOIN 表B 别名b ON a.关联列 = b.关联列;
+```
+
+给表起别名有两个作用：少打字；两表有同名列时必须用它限定，否则报 `Column 'x' in field list is ambiguous`。
+
+| 类型 | 保留哪些行 | 写法 |
+|---|---|---|
+| 内连接 | 两表**都匹配上**的行 | `JOIN` 或 `INNER JOIN` |
+| 左连接 | **左表全部**，右表匹配不上填 NULL | `LEFT JOIN` |
+| 右连接 | 右表全部 | `RIGHT JOIN` |
+| 全连接 | 两表全部 | MySQL **不支持** `FULL OUTER JOIN` |
+
+`RIGHT JOIN` 实务中很少用——把两表位置对调写成 `LEFT JOIN` 即可。
+
+**三个关键结论：**
+
+**一、`INNER JOIN` 会丢弃关联列为 NULL 的行。** 因为 `NULL = 1` 的结果是 `NULL` 而非 TRUE，配对失败。需要保留这些行时用 `LEFT JOIN`。
+
+**二、一对多关系会让结果行数增加。** 一个用户有 5 个订单，关联后该用户出现 5 次。行数变化是判断连接是否写错的第一个信号。
+
+**三、`ON` 是连接条件，`WHERE` 是连接完成之后的过滤。**
+
+```sql
+-- 错误：想保留左表全部，但 WHERE 把补出来的 NULL 行滤掉了
+SELECT u.name, o.amount
+FROM users u
+LEFT JOIN orders o ON u.id = o.user_id
+WHERE o.amount > 100;          -- 退化为 INNER JOIN
+
+-- 正确：条件写进 ON
+SELECT u.name, o.amount
+FROM users u
+LEFT JOIN orders o
+       ON u.id = o.user_id
+      AND o.amount > 100;
+```
+
+**`ON` 与 `WHERE` 的差异只在 LEFT/RIGHT JOIN 时显现**；`INNER JOIN` 下两者结果相同，因为不会产生补出来的 NULL 行。
+
+### 8.6 分组聚合 GROUP BY
+
+单表查询是「一行进、一行出」，`GROUP BY` 是「多行进、一组一行出」：按某列的值归类，每组算一个汇总值。
+
+```sql
+SELECT dept_id, COUNT(*) FROM employees GROUP BY dept_id;
+```
+
+| 聚合函数 | 作用 | 注意事项 |
+|---|---|---|
+| `COUNT(*)` | 结果集行数 | 含 NULL 行 |
+| `COUNT(列)` | 该列非空值个数 | 忽略 NULL |
+| `SUM(列)` | 求和 | 忽略 NULL |
+| `AVG(列)` | 平均 | **分母是非空个数**，不是总行数 |
+| `MAX(列)` / `MIN(列)` | 最大 / 最小 | 忽略 NULL |
+
+**`SELECT` 中只能出现分组列或聚合函数。** 写其他列会报 `ERROR 1055`，因为一组内该列有多个值，数据库无法决定显示哪一个。MySQL 8 默认开启 `ONLY_FULL_GROUP_BY` 强制执行此规则。
+
+例外：**分组列是主键时，可以选择该表其他列**。主键唯一确定一行，其他列的值随之确定（函数依赖）。`GROUP BY 用户表.id` 时可以 `SELECT 用户表.name`，换成非主键列则报错。
+
+**`WHERE` 与 `HAVING`**
+
+| | 作用对象 | 执行时机 | 能否用聚合函数 |
+|---|---|---|---|
+| `WHERE` | 行 | 分组**前** | 不能 |
+| `HAVING` | 组 | 分组**后** | 能 |
+
+```sql
+SELECT dept_id, AVG(salary) AS 平均工资
+FROM employees
+WHERE salary > 10000         -- 先筛掉不满足条件的行
+GROUP BY dept_id
+HAVING AVG(salary) > 18000;  -- 再筛掉平均工资不达标的组
+```
+
+**筛「行」用 `WHERE`，筛「组」用 `HAVING`。**
+
+加入分组后的完整执行顺序：
+
+```
+FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT
+```
+
+`WHERE` 位于 `GROUP BY` 之前，那一刻尚未分组，因此 `WHERE` 中不能使用聚合函数。这也解释了别名为何能在 `ORDER BY` 使用而不能在 `WHERE` 使用：`WHERE` 执行时 `SELECT` 里的别名还不存在。
+
+**`GROUP BY` 把 `NULL` 当作一个普通值单独成组**，不会丢弃这些行。这与 `= NULL` 恒为假的行为不同，容易在核对总数时出错。
+
+**报表中最常见的组合与陷阱**
+
+```sql
+-- 每个部门的名称和人数，无人部门显示 0
+SELECT d.dept_name, COUNT(e.emp_id)
+FROM departments d
+LEFT JOIN employees e ON d.dept_id = e.dept_id
+GROUP BY d.dept_id;
+```
+
+必须写 `COUNT(e.emp_id)` 而不能写 `COUNT(*)`：`LEFT JOIN` 会给无人的部门补一行，`COUNT(*)` 把这一行也计入，结果是 1 而不是 0。**判断「右表有没有数据」时，`COUNT` 的必须是右表的列。**
+
+### 8.7 NULL 的特殊行为
 
 `NULL` 表示「未知」，不是 0、不是空字符串。任何与它比较或运算的结果都是 `NULL`。实测结果：
 
@@ -1102,7 +1207,7 @@ LIMIT 3 OFFSET 3      -- 跳过 3 行后取 3 行，OFFSET 从 0 计数
 
 **实践要点**：做排名、取 TOP N、算平均值之前，先确认目标列是否存在 `NULL`。需要排除时加 `WHERE 列 IS NOT NULL`。
 
-### 8.6 执行 SQL 的方式
+### 8.8 执行 SQL 的方式
 
 **连接参数**
 
@@ -1136,7 +1241,7 @@ mysql -u root -h 127.0.0.1 -D 库名
 
 **Windows 终端中文乱码**：先执行 `chcp.com 65001` 把控制台代码页切到 UTF-8。该命令只对当前窗口生效。
 
-### 8.7 命令与文件内容的边界
+### 8.9 命令与文件内容的边界
 
 | 位置 | 应写什么 |
 |---|---|
@@ -1153,7 +1258,7 @@ ERROR 1064 (42000): You have an error in your SQL syntax ... near 'mysql -u root
 
 判断方法：**文件内容应当能被某个程序直接读懂**。把文件内容粘回终端能执行，说明那是命令，放错了地方。
 
-### 8.8 书写惯例
+### 8.10 书写惯例
 
 - 关键字大写（`SELECT` `FROM` `WHERE`），表名列名小写，便于区分
 - 每条语句以分号结尾
