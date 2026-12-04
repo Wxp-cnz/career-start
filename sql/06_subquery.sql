@@ -3,7 +3,7 @@ USE sql_drill;
 SELECT t.name,t.dept_name,t.salary
 FROM(
     SELECT e.name,d.dept_name,e.salary,
-    RANK() OVER(PARTITION BY e.dept_id ORDER BY e.salary ASC) AS `名次`
+    ROW_NUMBER() OVER(PARTITION BY e.dept_id ORDER BY e.salary ASC) AS `名次`
     FROM employees e JOIN departments d ON e.dept_id = d.dept_id 
 
 ) t
@@ -27,4 +27,4 @@ FROM departments d
 WHERE NOT EXISTS(
     SELECT 1 FROM employees e
     WHERE e.dept_id = d.dept_id
-)
+);
