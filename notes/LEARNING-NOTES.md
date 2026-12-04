@@ -1276,3 +1276,207 @@ ERROR 1064 (42000): You have an error in your SQL syntax ... near 'mysql -u root
 **分号不能省**：缺少分号时，客户端会把下一条语句接到当前语句后面，报语法错误。偶尔因为中间隔着注释行而侥幸执行成功（注释行会触发发送），这种“能跑”不可依赖。
 
 **改完 SQL 必须重跑验证**：删掉一个 `WHERE`、改错一个 `>=`，语句照样执行、不报任何错，只是结果行数变了。**SQL 的错误大多不是报错，而是数字不对。** 修改后至少核对结果行数与几个关键值是否仍符合预期。
+
+## 9. 窗口函数与子查询
+
+### 9.1 窗口函数解决什么问题
+
+`GROUP BY` 的代价是**丢失明细**：能算出「每组最大值是多少」，算不出「取得最大值的是谁」，因为分组后姓名那一列已不存在。
+
+窗口函数在**保留全部行的同时**，为每行附加它所属分组的统计值：
+
+```
+name   salary   部门总薪
+孙八   30000    70000
+李四   22000    70000
+张三   18000    70000
+```
+
+行数不变，每行多出一列。`PARTITION BY` 与 `GROUP BY` 同样是划分子集，区别只在**它不合并行**。
+
+### 9.2 语法与三类函数
+
+```sql
+函数() OVER (
+    PARTITION BY 分区列    -- 窗口范围，相当于不合并行的 GROUP BY
+    ORDER BY 排序列        -- 窗口内顺序，可选
+)
+```
+
+| 类别 | 函数 | 用途 |
+|---|---|---|
+| 排名 | `ROW_NUMBER()` `RANK()` `DENSE_RANK()` | 组内编号 |
+| 聚合 | `SUM` `AVG` `COUNT` `MAX` `MIN` | 组内汇总或累计 |
+| 偏移 | `LAG(列)` `LEAD(列)` | 取上一行 / 下一行的值，用于环比 |
+
+### 9.3 三种排名函数的差异
+
+并列时的处理方式不同，用 `salary` 降序实测（李四与王二同为 22000）：
+
+| name | salary | ROW_NUMBER | RANK | DENSE_RANK |
+|---|---|---|---|---|
+| 孙八 | 30000 | 1 | 1 | 1 |
+| 李四 | 22000 | 2 | 2 | 2 |
+| 王二 | 22000 | **3** | **2** | **2** |
+| 张三 | 18000 | 4 | **4** | **3** |
+
+- `ROW_NUMBER`：强行编号，并列也给不同号
+- `RANK`：并列同名次，**下一个号跳过**（如体育比赛名次）
+- `DENSE_RANK`：并列同名次，**下一个号不跳**，适合“第几档”这类语义
+
+**选哪个取决于要「一个人」还是「一批人」**：取每组最高/最低的那一条，用 `ROW_NUMBER`；并列的都要，用 `RANK`。
+
+### 9.4 聚合函数 + OVER：`ORDER BY` 改变含义
+
+```sql
+-- 不带 ORDER BY：整组汇总，组内每行显示同一个值
+SUM(salary) OVER (PARTITION BY dept_id)
+
+-- 带 ORDER BY：从窗口第一行累计到当前行
+SUM(salary) OVER (PARTITION BY dept_id ORDER BY salary DESC)
+```
+
+### 9.5 `RANGE` 与 `ROWS`：排序键重复时的差异
+
+`OVER (ORDER BY 列)` 的**默认窗口是 `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`**，注意是 `RANGE` 而非 `ROWS`。
+
+| 模式 | 边界按什么划分 |
+|---|---|
+| `RANGE`（默认） | 按**值**。排序值相同的行处于同一位置，一并纳入窗口 |
+| `ROWS` | 按**行**。严格逐行累加 |
+
+按入职年份（有重复）实测：
+
+| name | 入职年 | salary | RANGE 累计 | ROWS 累计 |
+|---|---|---|---|---|
+| 张三 | 2020 | 18000 | **107000** | **85000** |
+| 王二 | 2020 | 22000 | **107000** | **107000** |
+
+同为 2020 年的两人，`RANGE` 给出相同的累计值（互相被纳入），`ROWS` 给出不同的值。
+
+**处理方式取决于需求**：
+
+- 要「每人一个不同的累计值」→ 排序键必须唯一，加唯一列兜底：`ORDER BY hire_date, emp_id`
+- 要「同一档次共享同一汇总值」→ 保留重复键，用默认的 `RANGE`
+
+累计数字对不上时，先检查排序键是否存在重复值。
+
+### 9.6 完整执行顺序与各子句的能力边界
+
+```
+FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT
+```
+
+| 子句 | 执行阶段 | 能用什么 | 不能用什么 |
+|---|---|---|---|
+| `WHERE` | 取行之后、分组之前 | 表中已有列 | 聚合函数、窗口函数、`SELECT` 别名 |
+| `GROUP BY` | 分组 | 表中已有列 | 聚合函数、别名 |
+| `HAVING` | 分组之后 | 聚合函数、分组列 | 窗口函数 |
+| `SELECT` | 输出 | 全部 | — |
+| `ORDER BY` | 排序 | 窗口函数、`SELECT` 别名 | — |
+
+由此产生三条实际限制：
+
+**一、`WHERE` 中不能用聚合函数**，因为那一刻尚未分组。
+
+**二、`WHERE` 中不能用 `SELECT` 定义的别名**，因为别名在 `SELECT` 阶段才产生。`ORDER BY` 可以用别名，因为它位于 `SELECT` 之后。
+
+**三、`WHERE` 中不能用窗口函数**，报错：
+
+```
+ERROR 3593 (HY000): You cannot use the window function 'rank' in this context.
+```
+
+窗口函数属于 `SELECT` 阶段的计算结果，`WHERE` 执行时它并不存在。要过滤窗口函数的结果，必须**先算再筛**，即外包一层子查询或 CTE。
+
+### 9.7 子查询
+
+一个 `SELECT` 的结果可以作为另一个 `SELECT` 的值、条件或数据源。用于表达「先算一步，再基于结果继续筛」的逻辑。
+
+**用在 `FROM` 中（派生表）**：解决过滤窗口函数结果的问题。
+
+```sql
+SELECT t.name, t.dept_name, t.salary
+FROM (
+    SELECT e.name, d.dept_name, e.salary,
+           ROW_NUMBER() OVER (PARTITION BY e.dept_id ORDER BY e.salary ASC) AS rk
+    FROM employees e
+    JOIN departments d ON e.dept_id = d.dept_id
+) t                        -- 派生表必须起别名
+WHERE t.rk = 1;
+```
+
+内层先算出「每行 + 编号」，外层再筛 `rk = 1`。对内层而言它是完整查询，对外层而言它就是一张临时表，因此别名不可省略。
+
+**用在 `WHERE` 中（标量子查询 / `IN`）**：
+
+```sql
+-- 返回单个值，可用于比较运算
+SELECT name, salary FROM employees
+WHERE salary > (SELECT AVG(salary) FROM employees);
+
+-- 返回一列多行，用 IN
+SELECT name FROM employees
+WHERE dept_id IN (SELECT dept_id FROM departments WHERE city = '北京');
+```
+
+**`EXISTS` / `NOT EXISTS`**：只判断“有没有结果”，不关心内容，内部写 `SELECT 1` 即可。
+
+```sql
+SELECT dept_name FROM departments d
+WHERE NOT EXISTS (SELECT 1 FROM employees e WHERE e.dept_id = d.dept_id);
+```
+
+同一需求也可用 `LEFT JOIN ... WHERE 右表主键 IS NULL` 实现。
+
+### 9.8 CTE（`WITH`）
+
+把子查询提到语句开头定义，之后可当表使用。
+
+```sql
+WITH ranked AS (
+    SELECT e.name, d.dept_name, e.salary,
+           ROW_NUMBER() OVER (PARTITION BY e.dept_id ORDER BY e.salary DESC) AS rk
+    FROM employees e
+    JOIN departments d ON e.dept_id = d.dept_id
+)
+SELECT name, dept_name, salary
+FROM ranked
+WHERE rk = 1;
+```
+
+与派生表结果相同，但有三个优势：
+
+| 优势 | 说明 |
+|---|---|
+| 阅读顺序 | 先定义后使用，符合从上往下的阅读习惯 |
+| 可重复引用 | 派生表只能出现一次，CTE 可在后续语句中多次使用 |
+| 可叠加 | 多个 CTE 用逗号分隔，逐层构建，避免深层嵌套 |
+
+```sql
+WITH a AS (...),
+     b AS (SELECT * FROM a WHERE ...)
+SELECT * FROM b;
+```
+
+### 9.9 书写细节：表前缀与引号
+
+**表前缀**：给表起别名后，所有列都应带前缀（`e.salary`）。单表时省略不报错，**一旦涉及 JOIN，无前缀的同名列会直接报错** `Column 'x' in field list is ambiguous`。统一带前缀可免去这一类问题。
+
+**引号分三种，用途不同**：
+
+| 符号 | 名称 | 用途 | 示例 |
+|---|---|---|---|
+| `'...'` | 单引号 | 字符串常量 | `WHERE name = '张三'` |
+| `` `...` `` | 反引号 | 标识符（表名、列名、别名），含中文或特殊字符时必需 | ``AS `平均工资` `` |
+| `"..."` | 双引号 | 标准 SQL 中为标识符，MySQL 默认当字符串，**不要依赖** | — |
+
+用单引号做别名在 MySQL 能通过，但标准 SQL 不允许，换数据库会失败。
+
+**全角标点导致的报错**：中文输入法下的 `；`（U+FF1B）、`，`（U+FF0C）不是 SQL 语法的一部分，会引发：
+
+```
+ERROR 1064 (42000): You have an error in your SQL syntax ... near '；'
+```
+
+报错中的字符常显示为乱码，难以辨认。**遇到 `ERROR 1064` 且附近文本看似正常时，优先检查标点是否为中文输入法打出。** 注释中的全角标点无害，只影响代码部分的标点。
