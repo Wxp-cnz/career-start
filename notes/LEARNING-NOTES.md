@@ -2,15 +2,30 @@
 
 ## 0. 日常命令
 
-### 0.1 运行脚本
+### 0.1 运行 Python 代码的三种方式
+
+| 方式 | 命令 | 适用场景 |
+|---|---|---|
+| 文件 | `uv run python 脚本.py` | 日常开发。代码要保存、要提交、要复用 |
+| 单行 | `uv run python -c "代码"` | 临时验证一两句，不落盘 |
+| 交互式 | `uv run python` | 逐行试验、查看对象属性 |
 
 ```bash
-uv run python practice/01-sum.py    # 推荐：自动使用项目虚拟环境
-python practice/01-sum.py           # 仅在已 activate 时可用
-uv run python                       # 交互式解释器，Ctrl+D 或 exit() 退出
+uv run python practice/01-sum.py                     # 文件
+uv run python -c "import pandas; print(pandas.__version__)"   # 单行
+uv run python                                        # 交互式，退出用 exit() 或 Ctrl+D
 ```
 
-`uv run` 每次自动定位 `.venv`，不依赖当前终端是否激活。
+`uv run` 每次自动定位 `.venv`，不依赖当前终端是否激活。直接敲 `python` 只在已 `activate` 或全局安装时可用。
+
+**提示符区分运行环境：**
+
+| 提示符 | 所在环境 | 接受什么 |
+|---|---|---|
+| `$` 或 `#` | shell（bash） | 只认命令，如 `cd`、`uv`、`git` |
+| `>>>` | Python 解释器 | 只认 Python 代码 |
+
+在 `$` 后面敲 `import pandas as pd` 会报 `command not found`；在 `>>>` 后面敲 `ls` 会报 `NameError`。**两者不能混用，判据就是提示符。**
 
 ### 0.2 提交代码
 
@@ -177,6 +192,50 @@ git mv 旧路径 新路径
 - `git log --follow 文件名` 可以跨过改名继续追溯之前的历史
 - 先手动 `mv` 再 `git add` 也能被识别——git 是在比较提交时按内容相似度推断重命名的，但容易漏掉移除旧文件这一步，`git mv` 更稳妥
 - 若改名同时大幅改写内容，相似度低于阈值（默认 50%）时会显示为删除 + 新增
+
+### 0.8 内容归属：什么内容放什么地方
+
+这是最容易反复出错的一类问题，根源是「命令」和「文件内容」长得像，但去向完全不同。
+
+| 内容类型 | 放在哪 | 怎么执行 |
+|---|---|---|
+| 命令（`cd`、`ls`、`uv`、`git`、`mysql`） | 终端 | 直接敲，回车即执行 |
+| Python 代码（`import`、`def`、`print`） | `.py` 文件 | `uv run python 文件.py` |
+| SQL 语句（`SELECT`、`CREATE`、`INSERT`） | `.sql` 文件 | `mysql ... < 文件.sql` |
+| 忽略规则（`.venv/`、`*.pyc`） | `.gitignore` | git 自动读取 |
+| 依赖声明 | `pyproject.toml` | uv 自动读取 |
+
+**判断方法：文件内容应当能被某个程序直接读懂。**
+
+- `.gitignore` 里只该有一行行的路径模式。出现 `>`、`printf`、`export` 就是命令混进来了
+- `.sql` 里只该有 SQL 语句。出现 `mysql -u root ... -e` 就是命令行混进来了
+- `.py` 里只该有 Python 代码。出现 `cd`、`git`、`$` 就是 shell 命令混进来了
+
+反向验算同样有效：**把文件内容粘回终端能直接跑，说明那是命令，放错了地方。**
+
+三类典型错误及后果：
+
+| 错误 | 现象 |
+|---|---|
+| 文件内容敲进终端 | `command not found` 或 bash 语法错误（`(` `>` 等被当成 shell 语法） |
+| 命令写进 `.sql` 文件 | `ERROR 1064 ... near 'mysql -u root'` |
+| 命令写进 `.gitignore` | 忽略规则失效，`.venv/` 里数千文件出现在待提交列表 |
+
+**`.venv/`、`.git/`、`node_modules/` 这类工具生成的目录一律不手改。** 内容会被工具覆盖，改坏了会让 git 行为异常。VS Code 搜索结果里会出现这些目录的同名文件（如 `.venv/.gitignore`），**新建文件时用侧边栏在项目根目录右键新建，不要通过搜索结果打开**。
+
+### 0.9 用 VS Code 打开另一个文件夹
+
+VS Code 的窗口与文件夹是绑定的，一个窗口只显示一个文件夹。项目在别的目录时，侧边栏里看不到它。
+
+```bash
+code -n C:/Users/deyxw/Documents/另一个项目
+```
+
+`-n` 表示新窗口，原窗口不受影响，两个项目可以同时开着。
+
+菜单方式：`Ctrl+K` 松开后按 `Ctrl+O`，或 `File` → `Open Folder...`。
+
+打开后确认：窗口标题、侧边栏内容、状态栏最左侧路径，三处都应是新项目。
 
 ## 1. 运行环境
 
@@ -1480,3 +1539,170 @@ ERROR 1064 (42000): You have an error in your SQL syntax ... near '；'
 ```
 
 报错中的字符常显示为乱码，难以辨认。**遇到 `ERROR 1064` 且附近文本看似正常时，优先检查标点是否为中文输入法打出。** 注释中的全角标点无害，只影响代码部分的标点。
+
+## 10. pandas 与数据清洗
+
+### 10.1 基本概念
+
+`DataFrame` 是二维表（有行名、列名），`Series` 是单列或单行的一维数据。`df["列名"]` 得到 `Series`，`df[["列A", "列B"]]` 得到 `DataFrame`（注意双层方括号）。
+
+```python
+import pandas as pd
+
+df = pd.read_csv("data/raw.csv")          # 读 CSV
+df.to_csv("data/clean.csv", index=False)  # 写出，index=False 表示不写行号
+```
+
+`pd.read_csv` 会自动推断每列类型。推断失败时，整列退化为字符串——这是数据探查要发现的第一类问题。
+
+### 10.2 探查四件套
+
+```python
+print(df.head(10))       # 前 10 行，看数据长什么样
+print(df.info())         # 行数、列数、每列类型、非空值数量
+print(df.isna().sum())   # 每列缺失值个数
+print(df.describe())     # 数值列的 count/mean/std/min/25%/50%/75%/max
+```
+
+**读 `info()` 的关键在 Dtype 一列**：本该是数字的列显示 `str`，说明这列混进了文本（如 `¥1200`、`1,234.56`），后面的求和、平均全部无法进行。
+
+**`describe()` 只统计数值列。** 某列该出现却没出现，说明它没被识别成数字。这条可作口诀：**`describe()` 里缺了谁，谁就有问题。**
+
+整数列出现缺失值后，类型会变成 `float64`（整数没有 `NaN` 的表示），这也是一个信号。
+
+### 10.3 按规则筛异常
+
+统计类输出只能回答「缺多少」「有几种」，看不出「这一行多了个空格」这类问题——`"张伟"` 与 `" 张伟 "` 是两个不同的值，`value_counts()` 各列一行，肉眼容易漏。
+
+**探查的第二步是写筛选条件，让代码数**：
+
+```python
+mask = df["amount"].astype(str).str.contains("¥", regex=False)  # 1. 写条件
+print(mask.sum())                                                # 2. 数几个
+print(df[mask].head())                                           # 3. 看具体行
+```
+
+第 3 步不能省：条件可能写错（数据里是全角 `￥` 而非半角 `¥`），数字为 0 时要先怀疑条件本身。
+
+常用筛选模式：
+
+| 目标 | 写法 |
+|---|---|
+| 含某字符 | `df["列"].astype(str).str.contains("x", regex=False)` |
+| 首尾有空格 | `df["列"].astype(str).str.strip() != df["列"].astype(str)` |
+| 无法转数字 | `pd.to_numeric(s, errors="coerce").isna()` |
+| 无法转日期 | `pd.to_datetime(s, errors="coerce", format="mixed").isna()` |
+
+**`errors="coerce"` 是数据清洗的核心参数**：转换失败不抛异常，而是变成空值，从而能把「哪些不能处理」筛出来。
+
+**分类统计，不要只算总数。** 同一类问题的不同成因，处理方式不同，数字必须分开：
+
+```python
+raw_na    = df["order_date"].isna().sum()                                  # 本来就空
+parsed_na = pd.to_datetime(df["order_date"], errors="coerce", format="mixed").isna().sum()  # 转换失败
+invalid   = parsed_na - raw_na                                              # 有值但写错
+```
+
+空值可填可删；写错的值（`2024-13-45`）只能删或标记，不能推断。
+
+**`format="mixed"` 不能省。** pandas 默认假设整列日期格式统一，遇到 `2024-01-05` 与 `2024/1/5` 混排时会大量误判。实测同一列数据：不指定 `format` 时失败 68 个，指定 `format="mixed"` 后失败 15 个（10 空 + 5 非法），后者才是真实情况。**数字看着离谱时，先怀疑参数没配对，而不是数据太脏。**
+
+### 10.4 pandas 3.x 的类型变化：`object` → `str`
+
+pandas 2 之前，字符串列的 dtype 是 `object`；pandas 3.0 起改为 `str`（`StringDtype`）。**判断字符串列时写 `dtype == "object"` 在 3.x 下永远为假**，条件不进入、函数什么都不做，且不报任何错。
+
+```python
+from pandas.api.types import is_string_dtype
+
+if is_string_dtype(df[col]):     # 2.x 与 3.x 均可用
+    ...
+```
+
+| 写法 | 在 pandas 3 的结果 |
+|---|---|
+| `dtype == "object"` | 永远 False，静默失效 |
+| `dtype == "str"` | True，但 2.x 下失效 |
+| `is_string_dtype(...)` | 正确，跨版本兼容 |
+| `select_dtypes(include="object")` | 仍包含 str 列，但触发 DeprecationWarning |
+
+网上多数教程仍为 pandas 2 时代写法，直接照抄会得到「不报错、不生效」的结果。**遇到代码无异常但结果未变，先查该 API 在当前版本的行为。**
+
+### 10.5 `NaN` 的比较陷阱
+
+**`NaN != NaN` 的结果是 `True`。** 缺失值自己与自己都不相等，因此任何涉及比较、计数、去重的操作，只要数据里有缺失值，结果都会被污染。
+
+```python
+s = df["customer_name"]
+(s.astype(str).str.strip() != s.astype(str)).sum()       # 错误：把 NaN 也算成"有空格"
+(s.notna() & (s.astype(str).str.strip() != s.astype(str))).sum()  # 正确：先排除缺失
+```
+
+实测某列 8 行带空格、5 行缺失时，前一种写法返回 13，后一种返回 8。**处理完清洗函数后再用错误写法验证，会得到"还剩 5 行没清干净"的假象**，而实际上那 5 行是缺失值。
+
+规则只有一条：**做任何比较、计数、去重之前，先确认这一列有没有缺失值；有，就先 `notna()` 排除或 `fillna()` 填充。**
+
+这与 SQL 中的 `NULL` 是同一问题的两面：
+
+| 语言 | 表达式 | 结果 |
+|---|---|---|
+| SQL | `NULL = NULL` | `NULL`（不为真） |
+| Python | `float('nan') != float('nan')` | `True` |
+| Python | `float('nan') == float('nan')` | `False` |
+
+两边都不能直接比较，都必须用专门的判空方法（SQL 的 `IS NULL`、pandas 的 `isna()` / `notna()`）。
+
+`df.drop_duplicates()` 与 `Series.duplicated()` 默认把多个 `NaN` 视为彼此重复，统计重复数量时同样要先排除缺失值再判断。
+
+### 10.6 清洗函数的结构
+
+每个清洗函数遵循同一模式：
+
+```python
+def strip_whitespace(df: pd.DataFrame) -> pd.DataFrame:
+    """去掉所有字符串列的首尾空格。"""
+    new_df = df.copy()
+    for col in new_df.columns:
+        if is_string_dtype(new_df[col]):
+            new_df[col] = new_df[col].str.strip()
+    return new_df
+```
+
+四条约定：
+
+1. **`df.copy()`，不改传入的原始数据。** 每步产出新表，出错时能回退到上一步
+2. **一个函数只做一件事。** 去空格、转类型、填缺失各自独立，便于单独测试与组合
+3. **`.str` 是字符串列的专用访问器**，`df[col].str.strip()` 对整列逐元素生效，等价于对每个值调用 `value.strip()`，且自动跳过 `NaN`
+4. **返回值类型一致**，始终是 `DataFrame`，方便链式组合
+
+### 10.7 清洗顺序
+
+顺序固定，不能随意调换：
+
+```
+1. 文本格式（去空格、统一大小写/写法）
+2. 类型转换（日期、金额转成正确类型）
+3. 缺失值处理
+4. 重复值处理
+5. 异常值处理
+```
+
+原因：
+
+- **去空格必须在去重之前**：`"张伟"` 与 `" 张伟 "` 是两个不同字符串，先去重则重复不会被发现
+- **类型转换必须在缺失处理之前**：金额是字符串时，无法用数值条件判断「是否异常大」
+- **缺失值必须在去重之前**：`NaN` 会被 `duplicated()` 视为彼此重复，先清缺失可避免误删
+
+**顺序错一步，后续结果全错，且不会报错。** 这是数据清洗中最难排查的一类问题。
+
+### 10.8 每步都要做前后校验
+
+```python
+def count_spaces(d):
+    s = d["customer_name"]
+    return (s.notna() & (s.astype(str).str.strip() != s.astype(str))).sum()
+
+print("处理前:", count_spaces(df))
+print("处理后:", count_spaces(after))
+```
+
+清洗函数如果没有这种校验，错了会一直错下去，直到报告里数字对不上才发现。**校验的意义在于把「静默失败」变成「立刻可见」**——`is_string_dtype` 写错那次，正是因为做了前后对比（13 → 13），才发现函数根本没执行。
